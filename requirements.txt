@@ -1,0 +1,20 @@
+# 向僵尸开炮 辅助工具依赖
+
+# 屏幕自动化
+pyautogui>=0.9.53
+mss>=9.0.0                    # 快速截图（比PIL快10倍）
+
+# 图像处理
+opencv-python>=4.8.0
+Pillow>=10.0.0
+numpy>=1.24.0
+
+# OCR文字识别（二选一或都安装）
+easyocr>=1.7.0          # 推荐，识别效果更好
+# pytesseract>=0.3.10   # 备选，需要额外安装Tesseract
+
+# 窗口管理
+pygetwindow>=0.0.9
+
+# 其他工具
+pyperclip>=1.8.2
