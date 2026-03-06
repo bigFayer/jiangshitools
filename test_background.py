@@ -5,6 +5,10 @@
 """
 import time
 import sys
+import io
+
+# 修复控制台编码
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 
 print("=" * 50)
 print("后台模式测试")

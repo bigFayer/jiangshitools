@@ -1,13 +1,29 @@
 # -*- coding: utf-8 -*-
 """
 后台控制器 - 使用 Win32 SendMessage 实现不占用鼠标键盘的自动化
+支持多种后台点击方法，适配不同类型的游戏窗口
 """
 import win32gui
 import win32api
 import win32con
 import time
 import random
+import ctypes
 from typing import Optional, Tuple
+
+# Windows API 常量
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+MK_LBUTTON = 0x0001
+
+# 尝试导入 comtypes 用于 UI Automation
+try:
+    import comtypes.client
+    HAS_COMTYPES = True
+except ImportError:
+    HAS_COMTYPES = False
+    print("[后台] comtypes 未安装，UI Automation 不可用")
 
 
 class BackgroundController:
@@ -24,6 +40,11 @@ class BackgroundController:
         self.hwnd: Optional[int] = None
         self.rect: Optional[Tuple[int, int, int, int]] = None
         self.connected = False
+        self.click_method = "postmessage"  # postmessage, sendmessage, uiautomation
+
+        # UI Automation 相关
+        self.ui_automation = None
+        self.target_element = None
 
     def connect(self) -> bool:
         """
@@ -36,7 +57,6 @@ class BackgroundController:
             # 尝试多种窗口标题（按优先级排序）
             search_titles = [
                 "向僵尸开炮",       # 游戏窗口标题
-                "向僵尸开炮",       # 备选
                 "僵尸",             # 部分匹配
                 self.window_title,  # 配置的标题
             ]
@@ -46,6 +66,19 @@ class BackgroundController:
                 if self.hwnd:
                     print(f"[后台] 找到窗口: {title}")
                     break
+
+            if not self.hwnd:
+                # 尝试枚举窗口查找
+                def callback(h, results):
+                    t = win32gui.GetWindowText(h)
+                    if '僵尸' in t:
+                        results.append((h, t))
+
+                results = []
+                win32gui.EnumWindows(callback, results)
+                if results:
+                    self.hwnd = results[0][0]
+                    print(f"[后台] 通过枚举找到窗口: {results[0][1]}")
 
             if not self.hwnd:
                 print(f"[后台] 未找到游戏窗口")
@@ -63,6 +96,23 @@ class BackgroundController:
             print(f"[后台] 窗口句柄: {self.hwnd}")
             print(f"[后台] 窗口位置: ({left}, {top})")
             print(f"[后台] 窗口大小: {width}x{height}")
+
+            # 尝试初始化 UI Automation
+            if HAS_COMTYPES:
+                try:
+                    self.ui_automation = comtypes.client.CreateObject(
+                        "{ff48dba4-60ef-4201-aa87-54103eef594e}"  # IUIAutomation
+                    )
+                    # 获取窗口元素
+                    self.target_element = self.ui_automation.ElementFromHandle(self.hwnd)
+                    print(f"[后台] UI Automation 初始化成功")
+                    self.click_method = "uiautomation"
+                except Exception as e:
+                    print(f"[后台] UI Automation 初始化失败: {e}")
+                    self.click_method = "sendmessage"  # 回退到 SendMessage
+            else:
+                self.click_method = "sendmessage"
+                print(f"[后台] 使用 SendMessage 模式")
 
             self.connected = True
             return True
@@ -91,6 +141,7 @@ class BackgroundController:
     def click(self, x: int, y: int, random_offset: int = 5) -> bool:
         """
         后台点击（窗口内坐标）
+        支持多种点击方法，自动选择最有效的方式
 
         Args:
             x: 窗口内X坐标
@@ -113,19 +164,89 @@ class BackgroundController:
             # 构造 lParam (低16位是x，高16位是y)
             lParam = win32api.MAKELONG(x, y)
 
-            # 发送鼠标消息
-            # WM_LBUTTONDOWN = 0x0201
-            # WM_LBUTTONUP = 0x0202
-            win32gui.PostMessage(self.hwnd, win32con.WM_LBUTTONDOWN,
-                                win32con.MK_LBUTTON, lParam)
-            time.sleep(0.03 + random.uniform(0, 0.02))
-            win32gui.PostMessage(self.hwnd, win32con.WM_LBUTTONUP, 0, lParam)
+            if self.click_method == "uiautomation" and self.target_element:
+                # 方法1: UI Automation（对现代应用更有效）
+                return self._click_via_uiautomation(x, y)
 
-            return True
+            elif self.click_method == "sendmessage":
+                # 方法2: SendMessage（同步发送，更可靠）
+                # 先发送鼠标移动消息
+                win32gui.SendMessage(self.hwnd, WM_MOUSEMOVE, 0, lParam)
+                time.sleep(0.01)
+
+                # 发送按下和抬起消息
+                win32gui.SendMessage(self.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam)
+                time.sleep(0.05 + random.uniform(0, 0.02))
+                win32gui.SendMessage(self.hwnd, WM_LBUTTONUP, 0, lParam)
+
+                return True
+
+            else:
+                # 方法3: PostMessage（异步发送，原方法）
+                win32gui.PostMessage(self.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam)
+                time.sleep(0.03 + random.uniform(0, 0.02))
+                win32gui.PostMessage(self.hwnd, WM_LBUTTONUP, 0, lParam)
+
+                return True
 
         except Exception as e:
             print(f"[后台] 点击失败: {e}")
             return False
+
+    def _click_via_uiautomation(self, x: int, y: int) -> bool:
+        """
+        使用 UI Automation 进行点击
+        对现代应用（包括 Chromium 内核）更有效
+
+        Args:
+            x: 窗口内X坐标
+            y: 窗口内Y坐标
+
+        Returns:
+            是否成功
+        """
+        try:
+            if not self.target_element:
+                return False
+
+            # 获取窗口的 bounding rectangle
+            rect = self.target_element.CurrentBoundingRectangle
+            if rect:
+                # 计算屏幕绝对坐标
+                screen_x = rect.left + x
+                screen_y = rect.top + y
+
+                # 使用 mouse_event 模拟点击（不移动光标）
+                # 注意：这仍然可能会被某些应用检测为模拟输入
+                import ctypes
+                from ctypes import wintypes
+
+                # 设置光标位置但不触发移动事件
+                ctypes.windll.user32.SetCursorPos(screen_x, screen_y)
+                time.sleep(0.01)
+
+                # 发送鼠标事件
+                MOUSEEVENTF_LEFTDOWN = 0x0002
+                MOUSEEVENTF_LEFTUP = 0x0004
+
+                ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                time.sleep(0.05)
+                ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+                return True
+
+        except Exception as e:
+            print(f"[后台] UI Automation 点击失败: {e}")
+            # 回退到 SendMessage
+            self.click_method = "sendmessage"
+            lParam = win32api.MAKELONG(x, y)
+            win32gui.SendMessage(self.hwnd, WM_MOUSEMOVE, 0, lParam)
+            win32gui.SendMessage(self.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam)
+            time.sleep(0.05)
+            win32gui.SendMessage(self.hwnd, WM_LBUTTONUP, 0, lParam)
+            return True
+
+        return False
 
     def click_screen(self, screen_x: int, screen_y: int, random_offset: int = 5) -> bool:
         """

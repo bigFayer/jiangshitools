@@ -116,13 +116,13 @@ class ZombieHelperGUI:
         # 后台模式开关（从配置读取初始值）
         self.bg_mode_var = tk.BooleanVar(value=config.background_mode)
         self.bg_mode_check = ttk.Checkbutton(
-            btn_frame2, text="后台模式（不占用鼠标）",
+            btn_frame2, text="后台模式（实验性）",
             variable=self.bg_mode_var, command=self.toggle_background_mode
         )
         self.bg_mode_check.pack(side=tk.LEFT, padx=5)
 
         ttk.Label(btn_frame2, text="|", foreground="gray").pack(side=tk.LEFT, padx=5)
-        ttk.Label(btn_frame2, text="提示: 后台模式可能不支持所有游戏", foreground="gray").pack(side=tk.LEFT)
+        ttk.Label(btn_frame2, text="提示: 微信小游戏可能不支持后台模式", foreground="orange").pack(side=tk.LEFT)
 
         # ===== 技能偏好设置 =====
         skill_frame = ttk.LabelFrame(main_frame, text="技能偏好设置", padding="10")
@@ -336,6 +336,18 @@ class ZombieHelperGUI:
             if automation.set_mode("background"):
                 self.log("已启用后台模式 - 不占用鼠标键盘")
                 self.log("注意: 部分游戏可能不支持后台操作")
+                # 显示重要警告
+                messagebox.showwarning(
+                    "后台模式提示",
+                    "后台模式已启用，但请注意：\n\n"
+                    "1. 微信小游戏可能不支持后台点击\n"
+                    "   （游戏使用 Chromium 内核，只响应真实硬件输入）\n\n"
+                    "2. 如果点击无效，请取消勾选后台模式\n\n"
+                    "3. 替代方案：\n"
+                    "   - 使用 Windows 虚拟桌面 (Win+Tab)\n"
+                    "   - 在虚拟机中运行游戏\n"
+                    "   - 使用另一台设备"
+                )
             else:
                 self.log("后台模式不可用，保持前台模式")
                 self.bg_mode_var.set(False)
