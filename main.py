@@ -116,13 +116,13 @@ class ZombieHelperGUI:
         # 后台模式开关（从配置读取初始值）
         self.bg_mode_var = tk.BooleanVar(value=config.background_mode)
         self.bg_mode_check = ttk.Checkbutton(
-            btn_frame2, text="后台模式（实验性）",
+            btn_frame2, text="后台模式（对微信小游戏无效）",
             variable=self.bg_mode_var, command=self.toggle_background_mode
         )
         self.bg_mode_check.pack(side=tk.LEFT, padx=5)
 
         ttk.Label(btn_frame2, text="|", foreground="gray").pack(side=tk.LEFT, padx=5)
-        ttk.Label(btn_frame2, text="提示: 微信小游戏可能不支持后台模式", foreground="orange").pack(side=tk.LEFT)
+        ttk.Label(btn_frame2, text="提示: F9 全局暂停/恢复", foreground="green").pack(side=tk.LEFT)
 
         # ===== 技能偏好设置 =====
         skill_frame = ttk.LabelFrame(main_frame, text="技能偏好设置", padding="10")
@@ -703,6 +703,19 @@ def main():
             app.log("通过ESC键停止")
 
     root.bind('<Escape>', on_escape)
+
+    # 全局热键：F9 暂停/恢复
+    try:
+        import keyboard
+
+        def on_f9():
+            if automation.running:
+                app.pause_automation()
+
+        keyboard.add_hotkey('f9', on_f9)
+        app.log("全局热键: F9 = 暂停/恢复")
+    except ImportError:
+        app.log("提示: 安装 keyboard 库可启用全局热键 (pip install keyboard)")
 
     # 运行主循环
     root.mainloop()
