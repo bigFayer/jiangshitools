@@ -13,7 +13,7 @@ from typing import Optional
 # 添加当前目录到路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config import config, GameConfig
+from config import config, GameConfig, PRESET_CONFIGS, SKILL_CATEGORIES, get_all_skills
 from detector import ScreenDetector, GameState, detector
 from automation import AutomationController, automation
 from game_state import GameStateManager, GameStatus, game_state
@@ -128,22 +128,77 @@ class ZombieHelperGUI:
         skill_frame = ttk.LabelFrame(main_frame, text="技能偏好设置", padding="10")
         skill_frame.pack(fill=tk.X, pady=5)
 
-        # 技能列表
-        self.skill_listbox = tk.Listbox(skill_frame, height=6, selectmode=tk.SINGLE)
-        self.skill_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5)
+        # 预设方案选择
+        preset_frame = ttk.Frame(skill_frame)
+        preset_frame.pack(fill=tk.X, pady=5)
+
+        ttk.Label(preset_frame, text="预设方案:").pack(side=tk.LEFT)
+        self.preset_var = tk.StringVar(value="均衡推荐")
+        preset_combo = ttk.Combobox(preset_frame, textvariable=self.preset_var,
+                                     values=list(PRESET_CONFIGS.keys()), state="readonly", width=12)
+        preset_combo.pack(side=tk.LEFT, padx=5)
+        preset_combo.bind("<<ComboboxSelected>>", self.on_preset_changed)
+
+        ttk.Button(preset_frame, text="应用预设", command=self.apply_preset, width=10).pack(side=tk.LEFT, padx=5)
+
+        # 预设说明
+        self.preset_desc_label = ttk.Label(preset_frame, text=PRESET_CONFIGS["均衡推荐"]["desc"],
+                                            foreground="gray", font=("Arial", 9))
+        self.preset_desc_label.pack(side=tk.LEFT, padx=10)
+
+        # 分类过滤
+        filter_frame = ttk.Frame(skill_frame)
+        filter_frame.pack(fill=tk.X, pady=5)
+
+        ttk.Label(filter_frame, text="显示分类:").pack(side=tk.LEFT)
+        self.category_vars = {}
+        for cat_name, cat_info in SKILL_CATEGORIES.items():
+            var = tk.BooleanVar(value=True)
+            self.category_vars[cat_name] = var
+            cb = ttk.Checkbutton(filter_frame, text=cat_name, variable=var,
+                                  command=self.refresh_skill_list)
+            cb.pack(side=tk.LEFT, padx=3)
+
+        # 技能列表（带颜色分类）
+        list_frame = ttk.Frame(skill_frame)
+        list_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+
+        # 使用 Treeview 替代 Listbox，支持颜色
+        self.skill_tree = ttk.Treeview(list_frame, columns=("priority", "category"), show="headings", height=8)
+        self.skill_tree.heading("priority", text="优先级")
+        self.skill_tree.heading("category", text="分类")
+        self.skill_tree.column("priority", width=150)
+        self.skill_tree.column("category", width=100)
+        self.skill_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # 滚动条
+        scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.skill_tree.yview)
+        self.skill_tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
         # 初始化技能列表
-        for skill in config.skill_priority:
-            self.skill_listbox.insert(tk.END, skill)
+        self.refresh_skill_list()
 
         # 调整按钮
         skill_btn_frame = ttk.Frame(skill_frame)
-        skill_btn_frame.pack(side=tk.LEFT, padx=5)
+        skill_btn_frame.pack(fill=tk.X, pady=5)
 
-        ttk.Button(skill_btn_frame, text="↑ 上移", command=self.move_skill_up, width=10).pack(pady=2)
-        ttk.Button(skill_btn_frame, text="↓ 下移", command=self.move_skill_down, width=10).pack(pady=2)
-        ttk.Button(skill_btn_frame, text="保存设置", command=self.save_skill_priority, width=10).pack(pady=2)
-        ttk.Button(skill_btn_frame, text="恢复默认", command=self.reset_skill_priority, width=10).pack(pady=2)
+        ttk.Button(skill_btn_frame, text="↑ 上移", command=self.move_skill_up, width=8).pack(side=tk.LEFT, padx=2)
+        ttk.Button(skill_btn_frame, text="↓ 下移", command=self.move_skill_down, width=8).pack(side=tk.LEFT, padx=2)
+        ttk.Button(skill_btn_frame, text="移除", command=self.remove_skill, width=8).pack(side=tk.LEFT, padx=2)
+        ttk.Button(skill_btn_frame, text="保存设置", command=self.save_skill_priority, width=8).pack(side=tk.LEFT, padx=2)
+
+        # 添加技能
+        add_frame = ttk.Frame(skill_frame)
+        add_frame.pack(fill=tk.X, pady=5)
+
+        ttk.Label(add_frame, text="添加技能:").pack(side=tk.LEFT)
+        self.add_skill_var = tk.StringVar()
+        all_skills = get_all_skills()
+        self.add_skill_combo = ttk.Combobox(add_frame, textvariable=self.add_skill_var,
+                                             values=all_skills, state="readonly", width=15)
+        self.add_skill_combo.pack(side=tk.LEFT, padx=5)
+        ttk.Button(add_frame, text="添加到末尾", command=self.add_skill, width=10).pack(side=tk.LEFT, padx=2)
 
         # ===== 设置区域 =====
         settings_frame = ttk.LabelFrame(main_frame, text="设置", padding="10")
@@ -332,6 +387,9 @@ class ZombieHelperGUI:
                 elif current_state == GameState.DEFEAT:
                     self._handle_defeat()
 
+                elif current_state == GameState.GACHA:
+                    self._handle_gacha()
+
                 elif current_state == GameState.MAIN_MENU:
                     self._handle_main_menu()
 
@@ -457,6 +515,15 @@ class ZombieHelperGUI:
         time.sleep(0.5)
         automation.click_start_battle()
 
+    def _handle_gacha(self) -> None:
+        """处理宝箱/抽奖界面 - 点击战斗按钮回到主界面"""
+        self.log("检测到宝箱界面，点击战斗按钮返回")
+        time.sleep(0.5)
+        # 点击底部的"战斗"按钮（导航栏中间）
+        # 战斗按钮通常在底部导航栏中间位置
+        automation.click_relative(0.5, 0.96)  # 底部中间
+        time.sleep(0.5)
+
     def _on_worker_finished(self) -> None:
         """工作线程结束回调"""
         self.start_btn.config(state=tk.NORMAL)
@@ -494,54 +561,115 @@ class ZombieHelperGUI:
 
     def move_skill_up(self) -> None:
         """上移技能优先级"""
-        selection = self.skill_listbox.curselection()
+        selection = self.skill_tree.selection()
         if not selection:
             return
 
-        index = selection[0]
+        item = selection[0]
+        index = self.skill_tree.index(item)
         if index == 0:
             return
 
         # 交换
-        skill = self.skill_listbox.get(index)
-        self.skill_listbox.delete(index)
-        self.skill_listbox.insert(index - 1, skill)
-        self.skill_listbox.selection_set(index - 1)
+        skill = config.skill_priority[index]
+        config.skill_priority[index] = config.skill_priority[index - 1]
+        config.skill_priority[index - 1] = skill
+
+        self.refresh_skill_list()
+        # 选中移动后的项
+        children = self.skill_tree.get_children()
+        if index - 1 < len(children):
+            self.skill_tree.selection_set(children[index - 1])
 
     def move_skill_down(self) -> None:
         """下移技能优先级"""
-        selection = self.skill_listbox.curselection()
+        selection = self.skill_tree.selection()
         if not selection:
             return
 
-        index = selection[0]
-        if index == self.skill_listbox.size() - 1:
+        item = selection[0]
+        index = self.skill_tree.index(item)
+        if index >= len(config.skill_priority) - 1:
             return
 
         # 交换
-        skill = self.skill_listbox.get(index)
-        self.skill_listbox.delete(index)
-        self.skill_listbox.insert(index + 1, skill)
-        self.skill_listbox.selection_set(index + 1)
+        skill = config.skill_priority[index]
+        config.skill_priority[index] = config.skill_priority[index + 1]
+        config.skill_priority[index + 1] = skill
+
+        self.refresh_skill_list()
+        # 选中移动后的项
+        children = self.skill_tree.get_children()
+        if index + 1 < len(children):
+            self.skill_tree.selection_set(children[index + 1])
+
+    def remove_skill(self) -> None:
+        """移除选中的技能"""
+        selection = self.skill_tree.selection()
+        if not selection:
+            return
+
+        item = selection[0]
+        index = self.skill_tree.index(item)
+
+        if 0 <= index < len(config.skill_priority):
+            removed = config.skill_priority.pop(index)
+            self.refresh_skill_list()
+            self.log(f"已移除技能: {removed}")
+
+    def add_skill(self) -> None:
+        """添加技能到末尾"""
+        skill = self.add_skill_var.get()
+        if not skill:
+            return
+
+        if skill in config.skill_priority:
+            self.log(f"技能已存在: {skill}")
+            return
+
+        config.skill_priority.append(skill)
+        self.refresh_skill_list()
+        self.log(f"已添加技能: {skill}")
+
+    def refresh_skill_list(self) -> None:
+        """刷新技能列表显示"""
+        # 清空列表
+        for item in self.skill_tree.get_children():
+            self.skill_tree.delete(item)
+
+        # 添加技能
+        for i, skill in enumerate(config.skill_priority):
+            # 查找技能所属分类
+            category = "其他"
+            for cat_name, cat_info in SKILL_CATEGORIES.items():
+                if skill in cat_info["skills"]:
+                    category = cat_name
+                    break
+
+            # 检查是否需要过滤
+            if not self.category_vars.get(category, tk.BooleanVar(value=True)).get():
+                continue
+
+            self.skill_tree.insert("", tk.END, values=(f"{i+1}. {skill}", category))
+
+    def on_preset_changed(self, event=None) -> None:
+        """预设方案改变时更新说明"""
+        preset_name = self.preset_var.get()
+        if preset_name in PRESET_CONFIGS:
+            self.preset_desc_label.config(text=PRESET_CONFIGS[preset_name]["desc"])
+
+    def apply_preset(self) -> None:
+        """应用选中的预设方案"""
+        preset_name = self.preset_var.get()
+        if preset_name in PRESET_CONFIGS:
+            config.skill_priority = PRESET_CONFIGS[preset_name]["skills"].copy()
+            self.refresh_skill_list()
+            self.log(f"已应用预设方案: {preset_name}")
 
     def save_skill_priority(self) -> None:
         """保存技能优先级设置"""
-        skills = [self.skill_listbox.get(i) for i in range(self.skill_listbox.size())]
-        config.skill_priority = skills
         config.save_to_file()
         self.log("技能优先级已保存")
-
-    def reset_skill_priority(self) -> None:
-        """恢复默认技能优先级"""
-        default_config = GameConfig()
-        config.skill_priority = default_config.skill_priority
-
-        # 更新列表
-        self.skill_listbox.delete(0, tk.END)
-        for skill in config.skill_priority:
-            self.skill_listbox.insert(tk.END, skill)
-
-        self.log("已恢复默认技能优先级")
 
 
 def main():

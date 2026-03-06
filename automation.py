@@ -111,26 +111,43 @@ class AutomationController:
             titled_windows = [(i, w) for i, w in enumerate(all_windows) if w.title]
             print(f"[窗口] 找到 {len(titled_windows)} 个有标题的窗口:")
             for i, w in titled_windows[:20]:  # 只显示前20个
-                print(f"  [{i}] {w.title[:60]}")
+                print(f"  [{i}] '{w.title[:50]}' ({w.width}x{w.height})")
 
             # 尝试多种窗口标题匹配
             search_titles = [
                 config.window_title,  # 配置中的标题
                 "向僵尸开炮",         # 游戏名
                 "僵尸",               # 部分匹配
-                "微信",               # 微信窗口
-                "WeChat",             # 微信英文
             ]
 
             found_window = None
             for title in search_titles:
                 windows = gw.getWindowsWithTitle(title)
                 if windows:
-                    # 如果找到多个，选择最大的那个（通常是游戏窗口而非聊天窗口）
-                    windows.sort(key=lambda w: w.width * w.height, reverse=True)
-                    found_window = windows[0]
-                    print(f"[窗口] 通过标题 '{title}' 找到窗口: {found_window.title}")
-                    break
+                    print(f"[窗口] 标题 '{title}' 找到 {len(windows)} 个窗口")
+                    # 过滤有效的游戏窗口
+                    valid_windows = []
+                    for w in windows:
+                        # 检查窗口是否有效
+                        # 1. 窗口必须在可见屏幕范围内（允许一定的负值，因为可能在副屏）
+                        # 2. 窗口大小应该合理（游戏窗口通常是竖屏，宽度 < 高度，或者接近正方形）
+                        # 3. 窗口不能太大（排除全屏桌面）
+                        is_valid = (
+                            w.width > 200 and w.height > 300 and  # 最小尺寸
+                            w.width < 1200 and w.height < 1400 and  # 最大尺寸（手机模拟器/小窗口）
+                            w.left > -3000 and w.left < 3000 and  # 合理的x坐标
+                            w.top > -500 and w.top < 2000  # 合理的y坐标
+                        )
+                        print(f"    - '{w.title[:30]}' ({w.width}x{w.height}) at ({w.left},{w.top}) {'✓' if is_valid else '✗'}")
+                        if is_valid:
+                            valid_windows.append(w)
+
+                    if valid_windows:
+                        # 选择高度最大的（游戏窗口通常是竖屏）
+                        valid_windows.sort(key=lambda w: w.height, reverse=True)
+                        found_window = valid_windows[0]
+                        print(f"[窗口] 选择窗口: '{found_window.title}' ({found_window.width}x{found_window.height})")
+                        break
 
             if found_window:
                 self.window_rect = (
@@ -143,9 +160,12 @@ class AutomationController:
                 print(f"[窗口] 窗口位置: left={found_window.left}, top={found_window.top}")
                 print(f"[窗口] 窗口大小: {found_window.width}x{found_window.height}")
             else:
-                print("[窗口] 未找到游戏窗口")
-                print("[窗口] 请检查游戏是否已打开，或在GUI中点击'校准窗口'重试")
-                print("[窗口] 你也可以修改 config.py 中的 window_title 来匹配实际窗口名")
+                print("[窗口] 未找到有效的游戏窗口")
+                print("[窗口] 请检查:")
+                print("  1. 游戏是否已打开")
+                print("  2. 游戏窗口是否可见（不要最小化）")
+                print("  3. 窗口标题是否包含 '向僵尸开炮'")
+                print("[窗口] 或在GUI中点击'校准窗口'重试")
 
                 # 不使用全屏，而是返回False让用户知道没找到
                 self.window_rect = None
@@ -261,7 +281,7 @@ class AutomationController:
             是否成功点击
         """
         screen = self.detector.capture_screen()
-        position = self.detector.find_button(screen, ["开始游戏", "开始战斗", "开始", "出击", "战斗"])
+        position = self.detector.find_button(screen, ["开始游戏", "开始战斗", "开始", "出击"])
 
         if position:
             # find_button 返回窗口内坐标，需要转换为屏幕绝对坐标
@@ -269,12 +289,14 @@ class AutomationController:
             if self.window_rect:
                 x += self.window_rect[0]
                 y += self.window_rect[1]
-            print(f"点击开始战斗: {position} -> 屏幕坐标 ({x}, {y})")
+            print(f"点击开始战斗: OCR位置 {position} -> 屏幕坐标 ({x}, {y})")
             self.click(x, y)
             return True
 
-        # 尝试点击常见位置（右下角）
-        self.click_relative(0.85, 0.9)
+        # OCR没找到，点击右下角固定位置（开始游戏按钮通常在这里）
+        # 窗口右下角：x=85%, y=88%
+        print("[按钮] OCR未找到，点击右下角固定位置")
+        self.click_relative(0.85, 0.88)
         return True
 
     def click_continue(self) -> bool:

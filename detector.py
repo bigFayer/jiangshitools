@@ -63,6 +63,7 @@ class GameState(Enum):
     VICTORY = "胜利"           # 通关界面
     DEFEAT = "失败"            # 失败界面
     MAIN_MENU = "主菜单"       # 主界面
+    GACHA = "宝箱界面"         # 宝箱/抽奖界面
     LOADING = "加载中"         # 加载界面
 
 
@@ -390,41 +391,84 @@ class ScreenDetector:
         if texts:
             # OCR 可用，基于文字识别状态
 
-            # 1. 优先检测胜利/通关结算界面（有"返回"按钮）
-            # 游戏结算界面特征：完美通关、恭喜获得、奖励总览、返回
+            # 0. 最高优先级：如果有"开始游戏"按钮，一定是主界面（不管有没有其他文字）
+            if "开始游戏" in text_str:
+                # 排除宝箱界面
+                if "抽1次" not in text_str and "抽10次" not in text_str:
+                    print("[OCR] 检测到主界面（有开始游戏按钮）")
+                    return GameState.MAIN_MENU
+
+            # 1. 检测宝箱/抽奖界面（优先于胜利界面）
+            if "抽1次" in text_str or "抽10次" in text_str or ("宝箱" in text_str and "充值" in text_str):
+                print("[OCR] 检测到宝箱界面")
+                return GameState.GACHA
+
+            # 2. 检测胜利/通关结算界面
+            # 只有在没有"开始游戏"按钮时才检测胜利
             victory_keywords = ["完美通关", "恭喜获得", "通关成功", "恭喜通关",
-                               "战斗胜利", "胜利", "奖励总览"]
+                               "战斗胜利", "奖励总览"]
             has_victory = any(keyword in text_str for keyword in victory_keywords)
             has_return = "返回" in text_str
-            if has_victory or (has_return and "奖励" in text_str):
+            if has_victory and "开始游戏" not in text_str:
                 print(f"[OCR] 检测到通关结算界面")
                 return GameState.VICTORY
+            if has_return and "奖励" in text_str and "开始游戏" not in text_str:
+                print(f"[OCR] 检测到通关结算界面（有返回+奖励）")
+                return GameState.VICTORY
 
-            # 2. 检测失败界面
+            # 3. 检测失败界面
             defeat_keywords = ["失败", "再来一次", "重新挑战", "战斗失败"]
             if any(keyword in text_str for keyword in defeat_keywords):
                 print("[OCR] 检测到失败界面")
                 return GameState.DEFEAT
 
-            # 3. 检测技能选择界面（优先级最高）
-            # 技能选择界面特征："选择技能" 文字
+            # 4. 检测技能选择界面
+            # 方式1: 标准技能选择界面
             if "选择技能" in text_str:
                 print("[OCR] 检测到技能选择界面")
                 return GameState.SKILL_SELECT
 
-            # 检测技能升级界面（有技能名称+升级关键词）
-            skill_keywords = ["升级", "强化", "连射", "爆炸", "分裂", "穿透"]
+            # 方式2: 技能强化弹窗界面（有"点击空白处关闭"）
+            # 特征：有技能名称 + 强化描述 + "点击空白处关闭"
+            if "点击空白处关闭" in text_str or "点击空白处" in text_str:
+                # 检测是否有技能强化相关文字
+                enhance_keywords = ["伤害", "次数", "范围", "穿透", "连射", "分裂",
+                                   "爆炸", "减速", "冰冻", "燃烧", "电磁", "增幅"]
+                if any(keyword in text_str for keyword in enhance_keywords):
+                    print("[OCR] 检测到技能强化弹窗界面")
+                    return GameState.SKILL_SELECT
+
+            # 方式3: 技能升级界面
+            skill_keywords = ["升级", "强化", "连射", "爆炸", "分裂", "穿透",
+                             "增幅", "连发", "齐射", "弹射", "燃烧", "冰冻",
+                             "减速", "电磁", "激光", "射线"]
             if any(keyword in text_str for keyword in skill_keywords):
-                # 检测是否有已知技能名称
                 skill_count = sum(1 for skill in config.skill_priority if skill in text_str)
                 if skill_count > 0:
                     print(f"[OCR] 检测到技能选择界面 (技能数: {skill_count})")
                     return GameState.SKILL_SELECT
 
-            # 4. 检测主界面（有"开始"按钮）
-            main_keywords = ["开始游戏", "开始战斗", "出击", "关卡"]
-            if any(keyword in text_str for keyword in main_keywords):
-                print("[OCR] 检测到主界面")
+            # 5. 检测主界面
+            # 方式1: 检测"开始"按钮关键词
+            main_keywords = ["开始战斗", "出击", "关卡"]
+            is_gacha = "抽1次" in text_str or "抽10次" in text_str
+            if any(keyword in text_str for keyword in main_keywords) and not is_gacha:
+                print("[OCR] 检测到主界面（有开始按钮）")
+                return GameState.MAIN_MENU
+
+            # 方式2: 检测主界面底部导航栏特征组合
+            nav_keywords = ["角色", "基地", "商城", "背包"]
+            nav_count = sum(1 for keyword in nav_keywords if keyword in text_str)
+            battle_related = ["血量", "剩余血量", "波数", "怪物", "技能"]
+            has_battle_features = any(keyword in text_str for keyword in battle_related)
+
+            if nav_count >= 2 and not has_battle_features and not is_gacha:
+                print(f"[OCR] 检测到主界面 (导航栏特征: {nav_count}个)")
+                return GameState.MAIN_MENU
+
+            # 方式3: 检测"战斗"按钮与导航栏组合
+            if "战斗" in text_str and nav_count >= 1 and not has_battle_features and not is_gacha:
+                print("[OCR] 检测到主界面 (战斗+导航栏)")
                 return GameState.MAIN_MENU
 
             # 如果有文字但没有匹配到任何关键词，可能是战斗中
@@ -616,7 +660,7 @@ class ScreenDetector:
 
     def detect_skills(self, screen: np.ndarray = None) -> List[dict]:
         """
-        检测技能选择界面的三个技能
+        检测技能选择界面的技能
 
         Args:
             screen: 屏幕截图（窗口内）
@@ -637,32 +681,63 @@ class ScreenDetector:
             offset_x, offset_y = self.window_rect[0], self.window_rect[1]
 
         if texts:
-            # OCR 可用，遍历识别到的文字，查找技能名
+            # 先检测是否是技能强化弹窗界面（有"点击空白处关闭"）
+            is_enhance_popup = False
             for text, pos, conf in texts:
-                for skill_name in config.skill_priority:
-                    if skill_name in text:
-                        # 计算点击位置
-                        # 技能名称在卡片上方，需要往下偏移到描述区域（可点击区域）
-                        text_center_x = pos[0] + pos[2] // 2
-                        text_bottom_y = pos[1] + pos[3]  # 文字底部
+                if "点击空白处关闭" in text or "点击空白处" in text:
+                    is_enhance_popup = True
+                    break
 
-                        # 往下偏移 50-80 像素，点击描述区域（肯定可点击）
-                        import random
-                        click_offset_y = random.randint(50, 80)
+            if is_enhance_popup:
+                # 技能强化弹窗：直接点击技能文字区域
+                print("[技能] 检测到技能强化弹窗，查找技能选项...")
+                for text, pos, conf in texts:
+                    # 查找包含技能名称的文字
+                    for skill_name in config.skill_priority:
+                        if skill_name in text:
+                            # 直接点击文字中心
+                            text_center_x = pos[0] + pos[2] // 2
+                            text_center_y = pos[1] + pos[3] // 2
 
-                        x = text_center_x + offset_x
-                        y = text_bottom_y + click_offset_y + offset_y
-                        priority = config.skill_priority.index(skill_name)
+                            x = text_center_x + offset_x
+                            y = text_center_y + offset_y
+                            priority = config.skill_priority.index(skill_name)
 
-                        print(f"[点击] {skill_name}: 文字位置({pos[0]},{pos[1]}) -> 点击位置({x},{y})")
+                            print(f"[技能] 强化弹窗 - {skill_name}: 文字位置({pos[0]},{pos[1]}) -> 点击位置({x},{y})")
 
-                        skills.append({
-                            "name": skill_name,
-                            "position": (x, y),
-                            "priority": priority,
-                            "confidence": conf
-                        })
-                        break
+                            skills.append({
+                                "name": skill_name,
+                                "position": (x, y),
+                                "priority": priority,
+                                "confidence": conf
+                            })
+                            break
+            else:
+                # 标准技能选择界面：三选一卡片
+                for text, pos, conf in texts:
+                    for skill_name in config.skill_priority:
+                        if skill_name in text:
+                            # 技能名称在卡片上方，需要往下偏移到描述区域（可点击区域）
+                            text_center_x = pos[0] + pos[2] // 2
+                            text_bottom_y = pos[1] + pos[3]  # 文字底部
+
+                            # 往下偏移 50-80 像素，点击描述区域（肯定可点击）
+                            import random
+                            click_offset_y = random.randint(50, 80)
+
+                            x = text_center_x + offset_x
+                            y = text_bottom_y + click_offset_y + offset_y
+                            priority = config.skill_priority.index(skill_name)
+
+                            print(f"[技能] 三选一 - {skill_name}: 文字位置({pos[0]},{pos[1]}) -> 点击位置({x},{y})")
+
+                            skills.append({
+                                "name": skill_name,
+                                "position": (x, y),
+                                "priority": priority,
+                                "confidence": conf
+                            })
+                            break
         else:
             # OCR 不可用，使用图像模板匹配
             skills = self._detect_skills_by_template(screen)
@@ -733,8 +808,10 @@ class ScreenDetector:
             button_names: 按钮名称列表
 
         Returns:
-            按钮中心坐标
+            按钮中心坐标（窗口内坐标）
         """
+        print(f"[按钮] 查找按钮: {button_names}")
+
         # 首先尝试模板匹配
         for name in button_names:
             match = self.match_template(screen, f"button_{name}")
@@ -742,15 +819,48 @@ class ScreenDetector:
                 x, y, _ = match
                 template = self.load_template(f"button_{name}")
                 if template is not None:
+                    print(f"[按钮] 模板匹配找到 '{name}' at ({x}, {y})")
                     return (x + template.shape[1] // 2, y + template.shape[0] // 2)
 
         # 如果模板匹配失败，尝试OCR查找
         texts = self.detect_text(screen)
-        for text, pos, conf in texts:
-            for name in button_names:
-                if name in text:
-                    return (pos[0] + pos[2] // 2, pos[1] + pos[3] // 2)
 
+        # 打印所有识别到的文字和位置（调试）
+        print(f"[按钮] OCR识别到 {len(texts)} 个文本区域:")
+        for text, pos, conf in texts:
+            print(f"  - '{text}' at ({pos[0]}, {pos[1]}) size={pos[2]}x{pos[3]} conf={conf:.2f}")
+
+        # 查找最匹配的按钮
+        best_match = None
+        best_score = 0
+
+        for text, pos, conf in texts:
+            # 清理文本（移除省略号等特殊字符）
+            clean_text = text.replace("...", "").replace("…", "").strip()
+
+            for name in button_names:
+                # 检查按钮名称是否在文本中（双向匹配）
+                if name in text or name in clean_text or text.startswith(name) or clean_text.startswith(name):
+                    # 计算匹配得分：优先选择文本更短、置信度更高的
+                    text_ratio = len(name) / len(clean_text) if len(clean_text) > 0 else 0
+                    score = conf * text_ratio
+
+                    # 计算点击位置（文字区域的中心）
+                    center_x = pos[0] + pos[2] // 2
+                    center_y = pos[1] + pos[3] // 2
+
+                    print(f"  [候选] '{name}' 匹配 '{text}' 得分={score:.2f} 位置=({center_x}, {center_y})")
+
+                    if score > best_score:
+                        best_score = score
+                        best_match = (center_x, center_y, name, text, pos, conf)
+
+        if best_match:
+            x, y, name, text, pos, conf = best_match
+            print(f"[按钮] 选择 '{name}' 位置 ({x}, {y})")
+            return (x, y)
+
+        print(f"[按钮] 未找到任何匹配的按钮")
         return None
 
     def get_default_skill_positions(self, window_rect: Tuple[int, int, int, int] = None) -> List[Tuple[int, int]]:
